@@ -147,17 +147,21 @@ function sum(list){return list.reduce((a,x)=>a+Number(x.amount||0),0);}
 function paid(x){return String(x.status||"").toLowerCase()==="paid";}
 function setPage(page){$("homePage").classList.toggle("hidden",page!=="home");$("menuPage").classList.toggle("hidden",page!=="menu");$("navButton").textContent=page==="home"?"☰ Menu":"⌂ Home";$("navButton").dataset.page=page==="home"?"menu":"home";window.scrollTo({top:0,behavior:"smooth"});}
 $("navButton").addEventListener("click",()=>setPage($("navButton").dataset.page));
+function memberRegisterRows(){
+ const payments=values(data.members), list=values(data.memberList);
+ return list.map(m=>{const payment=payments.find(p=>p.memberId===m.id || String(p.name||'').toLowerCase()===String(m.name||'').toLowerCase());return {id:payment?.id||m.id,memberId:m.id,name:m.name,amount:payment?.amount||0,paymentDate:payment?.paymentDate||"—",paymentMode:payment?.paymentMode||"—",status:payment?"Paid":"Unpaid",hasPayment:!!payment};});
+}
 function render(){
- const members=values(data.members), wards=values(data.wards), expenses=values(data.expenses);
+ const members=values(data.members), memberStatusRows=memberRegisterRows(), wards=values(data.wards), expenses=values(data.expenses);
  const mc=sum(members.filter(paid)), wc=sum(wards.filter(paid)), ex=sum(expenses), total=mc+wc, remaining=total-ex;
  $("homeRemaining").textContent=money(remaining);$("totalCollection").textContent=money(total);$("totalExpenses").textContent=money(ex);$("memberCollection").textContent=money(mc);$("wardCollection").textContent=money(wc);
- $("statTotalMembers").textContent=members.length;$("statPaidMembers").textContent=members.filter(paid).length;$("statUnpaidMembers").textContent=members.filter(x=>!paid(x)).length;$("statWardPaid").textContent=wards.filter(paid).length;
+ $("statTotalMembers").textContent=memberStatusRows.length;$("statPaidMembers").textContent=memberStatusRows.filter(x=>x.hasPayment).length;$("statUnpaidMembers").textContent=memberStatusRows.filter(x=>!x.hasPayment).length;$("statWardPaid").textContent=wards.filter(paid).length;
  const previous=sum(values(data.previousMoney));$("previousBalance").textContent=money(previous);$("totalBalance").textContent=money(previous+total);$("totalRemaining").textContent=money(previous+total-ex);
  renderRegister();renderPrevious();renderSettings();
 }
 function renderRegister(){
  const config={
- members:{title:["SI No.","Member Name","Amount","Payment Date","Payment Mode","Status"],rows:values(data.members),name:"name"},
+ members:{title:["SI No.","Member Name","Amount","Payment Date","Payment Mode","Status"],rows:memberRegisterRows(),name:"name"},
  wards:{title:["SI No.","Person Name","Amount","Payment Date","Status"],rows:values(data.wards),name:"name"},
  expenses:{title:["SI No.","Item","Quantity","Price","Purchase Date"],rows:values(data.expenses),name:"item"}
  }[activeSection];
@@ -167,7 +171,7 @@ function renderRegister(){
  let rows=config.rows.filter(x=>(activeSection==="expenses"||activeFilter==="All"||(activeFilter==="Paid"?paid(x):!paid(x)))&&String(x[config.name]||"").toLowerCase().includes($("tableSearch").value.toLowerCase()));
  if(!rows.length){$("tableBody").innerHTML=`<tr><td colspan="${config.title.length}" class="empty">No records found.</td></tr>`;return;}
  $("tableBody").innerHTML=rows.map((x,i)=>{
- let cols=activeSection==="members"?[i+1,x.name,money(x.amount),x.paymentDate||"—",x.paymentMode||"—",status(x.status)]:
+ let cols=activeSection==="members"?[i+1,esc(x.name),x.hasPayment?money(x.amount):"—",x.paymentDate||"—",x.paymentMode||"—",status(x.status)]:
  activeSection==="wards"?[i+1,x.name,money(x.amount),x.paymentDate||"—",status(x.status)]:
  [i+1,esc(x.item),esc(x.quantity||"—"),money(x.amount),esc(x.purchaseDate||"—")];
  return "<tr>"+cols.map(c=>`<td>${c}</td>`).join("")+"</tr>";
@@ -178,9 +182,30 @@ $("registerTabs").addEventListener("click",e=>{const b=e.target.closest("button[
 $("filterArea").addEventListener("click",e=>{const b=e.target.closest("button[data-filter]");if(!b)return;activeFilter=b.dataset.filter;$("filterArea").querySelectorAll("button").forEach(x=>x.classList.toggle("active",x===b));renderRegister();});
 $("tableSearch").addEventListener("input",renderRegister);
 function renderPrevious(){
- if(activeRecord==="money"){$("previousHead").innerHTML="<tr><th>Sl No.</th><th>Person Name</th><th>Amount Kept</th></tr>";let rows=values(data.previousMoney);$("previousBody").innerHTML=rows.length?rows.map((x,i)=>`<tr><td>${i+1}</td><td>${esc(x.name)}</td><td>${money(x.amount)}</td></tr>`).join(""):'<tr><td colspan="3" class="empty">No previous balance records.</td></tr>';}
- else{$("previousHead").innerHTML="<tr><th>Sl No.</th><th>Person Name</th><th>Property Name</th><th>Quantity</th></tr>";let rows=values(data.properties);$("previousBody").innerHTML=rows.length?rows.map((x,i)=>`<tr><td>${i+1}</td><td>${esc(x.name)}</td><td>${esc(x.propertyName)}</td><td>${esc(x.quantity)}</td></tr>`).join(""):'<tr><td colspan="4" class="empty">No property records.</td></tr>';}
+ const canManage=role==="admin";
+ if(activeRecord==="money"){
+  $("previousHead").innerHTML=`<tr><th>Sl No.</th><th>Person Name</th><th>Amount Kept</th>${canManage?"<th>Actions</th>":""}</tr>`;
+  let rows=values(data.previousMoney);
+  $("previousBody").innerHTML=rows.length?rows.map((x,i)=>`<tr><td>${i+1}</td><td>${esc(x.name)}</td><td>${money(x.amount)}</td>${canManage?`<td><button class="small-btn secondary" data-prev-edit="${esc(x.id)}">Edit</button> <button class="small-btn danger" data-prev-delete="${esc(x.id)}">Delete</button></td>`:""}</tr>`).join(""):`<tr><td colspan="${canManage?4:3}" class="empty">No previous balance records.</td></tr>`;
+ } else {
+  $("previousHead").innerHTML=`<tr><th>Sl No.</th><th>Person Name</th><th>Property Name</th><th>Quantity</th>${canManage?"<th>Actions</th>":""}</tr>`;
+  let rows=values(data.properties);
+  $("previousBody").innerHTML=rows.length?rows.map((x,i)=>`<tr><td>${i+1}</td><td>${esc(x.name)}</td><td>${esc(x.propertyName)}</td><td>${esc(x.quantity)}</td>${canManage?`<td><button class="small-btn secondary" data-prop-edit="${esc(x.id)}">Edit</button> <button class="small-btn danger" data-prop-delete="${esc(x.id)}">Delete</button></td>`:""}</tr>`).join(""):`<tr><td colspan="${canManage?5:4}" class="empty">No property records.</td></tr>`;
+ }
 }
+$("previousBody").addEventListener("click",async e=>{
+ const editMoney=e.target.closest("[data-prev-edit]"),delMoney=e.target.closest("[data-prev-delete]"),editProp=e.target.closest("[data-prop-edit]"),delProp=e.target.closest("[data-prop-delete]");
+ if(role!=="admin")return;
+ try{
+  if(delMoney||delProp){const b=delMoney||delProp, type=delMoney?"previousMoney":"properties", id=b.dataset.prevDelete||b.dataset.propDelete;if(confirm("Permanently delete this record?")){await remove(ref(db,type+"/"+id));alert("Record deleted.");}}
+  if(editMoney||editProp){const b=editMoney||editProp,type=editMoney?"previousMoney":"properties",id=editMoney?b.dataset.prevEdit:b.dataset.propEdit, snap=await get(ref(db,type+"/"+id));if(!snap.exists()){alert("Record not found. Refresh and try again.");return;}const old=snap.val(),updated={...old};
+   const name=prompt("Person Name",old.name||"");if(name===null)return;if(!name.trim()){alert("Person name is required.");return;}updated.name=name.trim();
+   if(type==="previousMoney"){const amount=prompt("Amount Kept (₹)",old.amount??"");if(amount===null)return;if(amount.trim()===""||!Number.isFinite(Number(amount))||Number(amount)<0){alert("Enter a valid amount.");return;}updated.amount=Number(amount);}
+   else{const propertyName=prompt("Property Name",old.propertyName||"");if(propertyName===null)return;if(!propertyName.trim()){alert("Property name is required.");return;}const quantity=prompt("Quantity",old.quantity||"");if(quantity===null)return;updated.propertyName=propertyName.trim();updated.quantity=quantity.trim();}
+   await update(ref(db,type+"/"+id),updated);alert("Record updated successfully.");
+  }
+ }catch(err){alert("Could not complete action: "+err.message);}
+});
 document.querySelector(".record-tabs").addEventListener("click",e=>{const b=e.target.closest("button[data-record]");if(!b)return;activeRecord=b.dataset.record;document.querySelectorAll("[data-record]").forEach(x=>x.classList.toggle("active",x===b));renderPrevious();});
 function renderSettings(){
  const s=data.settings||{};if(s.logoUrl)$("rpcLogo").src=s.logoUrl;
@@ -210,48 +235,77 @@ onAuthStateChanged(auth,async user=>{
  if(user.uid===ADMIN_UID) role="admin";
  // Recognize the designated Admin UID. The Realtime Database rules must still protect write access.
  if(!["admin","deo"].includes(role)){alert("This account has no RPC Admin/DEO role. Contact the website Admin.");await signOut(auth);return;}
- $("rolePanel").classList.remove("hidden");$("roleHeading").textContent=role==="admin"?"🔐 Admin Management":"📝 DEO Data Entry";$("roleMessage").textContent=role==="admin"?"Admin access: manage member list, records, website settings and DEO accounts.":"DEO access: add records only. Website settings, member list and DEO accounts are Admin-managed.";
+ $("rolePanel").classList.remove("hidden");$("roleHeading").textContent=role==="admin"?"🔐 Admin Management":"📝 DEO Data Entry";$("roleMessage").textContent=role==="admin"?"Admin access: manage member list, records, website settings and DEO accounts.":"DEO access: enter member payments and edit saved member payments. Website settings, member list and DEO accounts are Admin-managed.";
  renderRoleTools();
 });
 $("logoutBtn").onclick=()=>signOut(auth);
 function renderRoleTools(){
- $("entryFormArea").innerHTML=`<div class="panel"><h3>${role==="admin"?"Add / Manage Records":"DEO Data Entry"}</h3><div class="field"><label>Record Type</label><select id="entryType"><option value="members">Member Collection</option><option value="wards">Ward Collection</option><option value="expenses">Expenses</option><option value="previousMoney">Previous Years Money Kept By</option><option value="properties">Property Kept By</option></select></div><div id="entryFields" class="form-grid" style="margin-top:10px"></div><div class="action-row"><button class="primary" id="saveEntry" type="button">Save Record</button></div><div id="entryFeedback" class="muted"></div></div><div id="manageExisting"></div>`;
+ $("entryFormArea").innerHTML=`<div class="panel"><h3>${role==="admin"?"Add / Manage Records":"DEO Data Entry"}</h3>${role==="deo"?"<p class=\"muted\">Each member can have one payment record. After saving, that member disappears from the unpaid dropdown. You can edit saved member payments below.</p>":""}<div class="field"><label>Record Type</label><select id="entryType"><option value="members">Member Collection</option><option value="wards">Ward Collection</option><option value="expenses">Expenses</option><option value="previousMoney">Previous Years Money Kept By</option><option value="properties">Property Kept By</option></select></div><div id="entryFields" class="form-grid" style="margin-top:10px"></div><div class="action-row"><button class="primary" id="saveEntry" type="button">Save Record</button></div><div id="entryFeedback" class="muted"></div></div><div id="manageExisting"></div>`;
  $("entryType").addEventListener("change",renderEntryFields);renderEntryFields();
  if(role==="admin")renderAdminSettings();
 }
 function memberOptions(selected=""){
+ const payments=values(data.members);
+ const list=values(data.memberList).filter(m=>!payments.some(p=>p.memberId===m.id || String(p.name||"").toLowerCase()===String(m.name||"").toLowerCase())).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+ return '<option value="">Select an unpaid member</option>'+list.map(x=>`<option value="${esc(x.id)}" ${x.id===selected?"selected":""}>${esc(x.name)}</option>`).join("");
+}
+function memberNameOptions(selected=""){
  const list=values(data.memberList).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
  return '<option value="">Select member</option>'+list.map(x=>`<option value="${esc(x.name)}" ${x.name===selected?"selected":""}>${esc(x.name)}</option>`).join("");
 }
 function renderEntryFields(){
  const type=$("entryType").value;
  let defs;
- if(type==="members") defs=[["name","Select Member","member"],["amount","Amount (₹)","number"],["paymentDate","Payment Date","date"],["paymentMode","Payment Mode","select"],["status","Status","select"]];
+ if(type==="members") defs=[["name","Select Unpaid Member","member"],["amount","Amount (₹)","number"],["paymentDate","Payment Date","date"],["paymentMode","Payment Mode","select"]];
  else if(type==="wards") defs=[["name","Person Name","text"],["amount","Amount (₹)","number"],["paymentDate","Payment Date","date"],["paymentMode","Payment Mode","select"],["status","Status","select"]];
  else if(type==="expenses") defs=[["item","Item","text"],["quantity","Quantity","text"],["amount","Price (₹)","number"],["purchaseDate","Purchase Date","date"]];
- else if(type==="previousMoney") defs=[["name","Select Member","member"],["amount","Amount Kept (₹)","number"]];
+ else if(type==="previousMoney") defs=[["name","Select Member","memberName"],["amount","Amount Kept (₹)","number"]];
  else defs=[["name","Person Name","text"],["propertyName","Property Name","text"],["quantity","Quantity","text"]];
- $("entryFields").innerHTML=defs.map(([id,label,t])=>`<div class="field"><label>${label}</label>${t==="member"?`<select id="f_${id}" required>${memberOptions()}</select>`:t==="select"?`<select id="f_${id}">${(id==="status"?["Paid","Unpaid"]:["Cash","UPI","Bank Transfer","Other"]).map(x=>`<option>${x}</option>`).join("")}</select>`:`<input id="f_${id}" type="${t}" ${t==="number"?'min="0" step="0.01"':""} ${id==="name"||id==="item"?"required":""}>`}</div>`).join("");
+ $("entryFields").innerHTML=defs.map(([id,label,t])=>`<div class="field"><label>${label}</label>${t==="member"?`<select id="f_${id}" required>${memberOptions()}</select>`:t==="memberName"?`<select id="f_${id}" required>${memberNameOptions()}</select>`:t==="select"?`<select id="f_${id}">${(id==="status"?["Paid","Unpaid"]:["Cash","UPI","Bank Transfer","Other"]).map(x=>`<option>${x}</option>`).join("")}</select>`:`<input id="f_${id}" type="${t}" ${t==="number"?'min="0" step="0.01"':""} ${id==="name"||id==="item"?"required":""}>`}</div>`).join("");
  $("saveEntry").onclick=saveEntry;
- if(role==="admin")renderManageExisting(type);
+ if(role==="admin" || (role==="deo" && type==="members"))renderManageExisting(type);
 }
 async function saveEntry(){
  const type=$("entryType").value, fields=[...$("entryFields").querySelectorAll("input,select")], obj={};
  fields.forEach(f=>{const key=f.id.slice(2);obj[key]=f.type==="number"?Number(f.value||0):f.value.trim();});
- if((["members","previousMoney","wards","properties"].includes(type)&&!obj.name)||(type==="expenses"&&!obj.item)){ $("entryFeedback").textContent="Please complete the required name or item field.";return; }
- if((type==="members"||type==="previousMoney")&&!values(data.memberList).some(m=>m.name===obj.name)){ $("entryFeedback").textContent="Please select a member from the Admin-maintained list.";return; }
+ if(type==="members"){
+  const memberId=obj.name, member= data.memberList?.[memberId];
+  if(!memberId || !member){$("entryFeedback").textContent="Please select an unpaid member from the list.";return;}
+  if(!Number.isFinite(obj.amount)||obj.amount<=0){$("entryFeedback").textContent="Enter a payment amount greater than zero.";return;}
+  const duplicate=values(data.members).find(p=>p.memberId===memberId || String(p.name||"").toLowerCase()===String(member.name||"").toLowerCase());
+  if(duplicate){$("entryFeedback").textContent="This member's payment is already recorded. Edit the existing payment below.";return;}
+  obj.memberId=memberId;obj.name=member.name;obj.status="Paid";
+ } else {
+  if((["previousMoney","wards","properties"].includes(type)&&!obj.name)||(type==="expenses"&&!obj.item)){ $("entryFeedback").textContent="Please complete the required name or item field.";return; }
+  if(type==="previousMoney"&&!values(data.memberList).some(m=>m.name===obj.name)){ $("entryFeedback").textContent="Please select a member from the Admin-maintained list.";return; }
+ }
  obj.createdAt=Date.now();obj.createdBy=currentUser.uid;
- try{await set(push(ref(db,type)),obj);$("entryFeedback").textContent="Record saved successfully.";fields.forEach(f=>{if(f.tagName==="INPUT")f.value="";});}
- catch(e){$("entryFeedback").textContent="Could not save: "+e.message;}
+ try{
+  if(type==="members") await set(ref(db,"members/"+obj.memberId),obj);
+  else await set(push(ref(db,type)),obj);
+  $("entryFeedback").textContent="Record saved successfully.";
+  fields.forEach(f=>{if(f.tagName==="INPUT")f.value="";else if(f.id==="f_name")f.value="";});
+  if(type==="members")renderEntryFields();
+ } catch(e){$("entryFeedback").textContent="Could not save: "+e.message;}
 }
 function renderManageExisting(type){
- const rows=values(data[type]);$("manageExisting").innerHTML=`<div class="panel"><h3>Existing ${esc(type)} Records</h3>${rows.length?rows.map(x=>`<div class="summary-row"><span>${esc(x.name||x.item||"Record")} · ${money(x.amount)}</span><span><button class="small-btn secondary" data-edit="${esc(x.id)}">Edit</button> <button class="small-btn danger" data-delete="${esc(x.id)}">Delete</button></span></div>`).join(""):'<p class="muted">No records yet.</p>'}</div>`;
- $("manageExisting").querySelectorAll("[data-delete]").forEach(b=>b.onclick=async()=>{if(confirm("Delete this record?"))await remove(ref(db,type+"/"+b.dataset.delete));});
+ const rows=values(data[type]), canEdit=role==="admin" || (role==="deo" && type==="members");
+ if(!canEdit){$("manageExisting").innerHTML="";return;}
+ $("manageExisting").innerHTML=`<div class="panel"><h3>Existing ${esc(type)} Records</h3>${rows.length?rows.map(x=>`<div class="summary-row"><span>${esc(x.name||x.item||"Record")} · ${money(x.amount)}${x.paymentDate?" · "+esc(x.paymentDate):""}</span><span><button class="small-btn secondary" data-edit="${esc(x.id)}">Edit</button> ${role==="admin"?`<button class="small-btn danger" data-delete="${esc(x.id)}">Delete</button>`:""}</span></div>`).join(""):'<p class="muted">No records yet.</p>'}</div>`;
+ $("manageExisting").querySelectorAll("[data-delete]").forEach(b=>b.onclick=async()=>{if(role!=="admin")return;if(confirm("Delete this record?"))await remove(ref(db,type+"/"+b.dataset.delete));});
  $("manageExisting").querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>editRecord(type,b.dataset.edit));
 }
 async function editRecord(type,id){
- const snap=await get(ref(db,type+"/"+id));if(!snap.exists())return;const old=snap.val();const keys=Object.keys(old).filter(k=>!["createdAt","createdBy"].includes(k));
- const updated={...old};for(const k of keys){const v=prompt("Update "+k,old[k]??"");if(v===null)return;updated[k]=k==="amount"?Number(v):v;}
+ if(role!=="admin" && !(role==="deo" && type==="members"))return;
+ const snap=await get(ref(db,type+"/"+id));if(!snap.exists())return;const old=snap.val();
+ if(type==="members"){
+  const amount=prompt("Payment Amount (₹)",old.amount??"");if(amount===null)return;if(amount.trim()===""||!Number.isFinite(Number(amount))||Number(amount)<=0){alert("Enter a valid payment amount greater than zero.");return;}
+  const paymentDate=prompt("Payment Date (YYYY-MM-DD)",old.paymentDate||"");if(paymentDate===null)return;
+  const paymentMode=prompt("Payment Mode (Cash / UPI / Bank Transfer / Other)",old.paymentMode||"Cash");if(paymentMode===null)return;
+  try{await update(ref(db,"members/"+id),{amount:Number(amount),paymentDate:paymentDate.trim(),paymentMode:paymentMode.trim(),status:"Paid",updatedAt:Date.now(),updatedBy:currentUser.uid});alert("Member payment updated successfully.");}catch(e){alert("Could not update payment: "+e.message);}return;
+ }
+ if(role!=="admin")return;
+ const keys=Object.keys(old).filter(k=>!["createdAt","createdBy"].includes(k));const updated={...old};for(const k of keys){const v=prompt("Update "+k,old[k]??"");if(v===null)return;updated[k]=k==="amount"?Number(v):v;}
  await update(ref(db,type+"/"+id),updated);alert("Record updated.");
 }
 function renderAdminSettings(){
