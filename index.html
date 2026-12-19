@@ -15,7 +15,7 @@
 <div class="shell">
   <header class="header">
     <img id="rpcLogo" class="logo" alt="RPC logo" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='16' fill='%23f7e8b1'/%3E%3Ctext x='50' y='58' text-anchor='middle' font-size='31' font-family='Arial' font-weight='bold' fill='%23174f37'%3ERPC%3C/text%3E%3C/svg%3E">
-    <div class="brand"><h1>ROYAL PUJA COMMITTEE</h1><p>GANESH PUJA 2026</p></div>
+    <div class="brand"><h1>ROYAL PUJA COMMITTEE</h1><p id="eventHeading">GANESH PUJA 2026</p></div>
     <button id="navButton" class="navbtn" type="button">☰ Menu</button>
   </header>
 
@@ -66,12 +66,12 @@
       <h2 class="section-title">💰 Balance Summary</h2>
       <div class="summary">
         <div class="summary-cards">
-          <div class="summary-card"><small>Previous Balance</small><b id="previousBalance">₹0</b></div>
-          <div class="summary-card"><small>Total Balance</small><b id="totalBalance">₹0</b></div>
+          <div class="summary-card"><small>Previous Years Balance</small><b id="previousBalance">₹0</b></div>
+          <div class="summary-card"><small>This Year Balance</small><b id="totalBalance">₹0</b></div>
         </div>
         <div class="summary-remaining"><small style="color:#55765a">Total Balance Remaining</small><div class="big-number" id="totalRemaining">₹0</div></div>
       </div>
-      <p class="muted">Total Balance = Previous Balance + Member Collection + Ward Collection. Remaining = Total Balance − Expenses.</p>
+      <p class="muted">This Year Balance = Member Collection + Ward Collection − Expenses. Total Balance Remaining = Previous Years Balance + This Year Balance.</p>
     </section>
     <section class="section">
       <h2 class="section-title">📅 Event Details &amp; Countdown</h2>
@@ -153,10 +153,18 @@ function memberRegisterRows(){
 }
 function render(){
  const members=values(data.members), memberStatusRows=memberRegisterRows(), wards=values(data.wards), expenses=values(data.expenses);
- const mc=sum(members.filter(paid)), wc=sum(wards.filter(paid)), ex=sum(expenses), total=mc+wc, remaining=total-ex;
- $("homeRemaining").textContent=money(remaining);$("totalCollection").textContent=money(total);$("totalExpenses").textContent=money(ex);$("memberCollection").textContent=money(mc);$("wardCollection").textContent=money(wc);
+ // Count only recorded/paid collections; expenses include every expense record.
+ const memberCollection=sum(members.filter(paid));
+ const wardCollection=sum(wards.filter(paid));
+ const totalExpenses=sum(expenses);
+ const totalCollection=memberCollection+wardCollection;
+ const thisYearBalance=memberCollection+wardCollection-totalExpenses;
+ // Previous Years Money Kept By records store the amount in the `amount` field.
+ const previousYearsBalance=sum(values(data.previousMoney));
+ const totalBalanceRemaining=previousYearsBalance+thisYearBalance;
+ $("homeRemaining").textContent=money(thisYearBalance);$("totalCollection").textContent=money(totalCollection);$("totalExpenses").textContent=money(totalExpenses);$("memberCollection").textContent=money(memberCollection);$("wardCollection").textContent=money(wardCollection);
  $("statTotalMembers").textContent=memberStatusRows.length;$("statPaidMembers").textContent=memberStatusRows.filter(x=>x.hasPayment).length;$("statUnpaidMembers").textContent=memberStatusRows.filter(x=>!x.hasPayment).length;$("statWardPaid").textContent=wards.filter(paid).length;
- const previous=sum(values(data.previousMoney));$("previousBalance").textContent=money(previous);$("totalBalance").textContent=money(previous+total);$("totalRemaining").textContent=money(previous+total-ex);
+ $("previousBalance").textContent=money(previousYearsBalance);$("totalBalance").textContent=money(thisYearBalance);$("totalRemaining").textContent=money(totalBalanceRemaining);
  renderRegister();renderPrevious();renderSettings();
 }
 function renderRegister(){
@@ -168,7 +176,8 @@ function renderRegister(){
  $("filterArea").classList.toggle("hidden",activeSection==="expenses");
  $("tableSearch").placeholder=activeSection==="members"?"Search Members":activeSection==="wards"?"Search Persons":"Search Expenses";
  $("tableHead").innerHTML="<tr>"+config.title.map(x=>`<th>${x}</th>`).join("")+"</tr>";
- let rows=config.rows.filter(x=>(activeSection==="expenses"||activeFilter==="All"||(activeFilter==="Paid"?paid(x):!paid(x)))&&String(x[config.name]||"").toLowerCase().includes($("tableSearch").value.toLowerCase()));
+ let sourceRows=(activeSection==="members"||activeSection==="wards")?config.rows.slice().sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),undefined,{sensitivity:"base"})):config.rows;
+ let rows=sourceRows.filter(x=>(activeSection==="expenses"||activeFilter==="All"||(activeFilter==="Paid"?paid(x):!paid(x)))&&String(x[config.name]||"").toLowerCase().includes($("tableSearch").value.toLowerCase()));
  if(!rows.length){$("tableBody").innerHTML=`<tr><td colspan="${config.title.length}" class="empty">No records found.</td></tr>`;return;}
  $("tableBody").innerHTML=rows.map((x,i)=>{
  let cols=activeSection==="members"?[i+1,esc(x.name),x.hasPayment?money(x.amount):"—",x.paymentDate||"—",x.paymentMode||"—",status(x.status)]:
@@ -210,7 +219,7 @@ document.querySelector(".record-tabs").addEventListener("click",e=>{const b=e.ta
 function renderSettings(){
  const s=data.settings||{};if(s.logoUrl)$("rpcLogo").src=s.logoUrl;
  if(s.youtubeUrl){const id=extractYoutubeId(s.youtubeUrl);$("liveArea").innerHTML=id?`<div style="color:#ff7770;font-weight:bold;margin-bottom:10px">🔴 Live Streaming Online Now</div><iframe src="https://www.youtube.com/embed/${encodeURIComponent(id)}" allowfullscreen title="Puja live stream"></iframe>`:'No live streaming now';}
- $("eventTitle").textContent=s.eventTitle||"🙏 Ganesh Puja 2026";$("eventDescription").textContent=s.eventDescription||"Royal Puja Committee";$("eventDate").textContent=s.eventDate?new Date(s.eventDate+"T00:00:00").toLocaleDateString("en-IN",{weekday:"long",day:"numeric",month:"long",year:"numeric"}):"Event date will be announced.";$("eventPlace").textContent=s.eventPlace?"📍 "+s.eventPlace:"Event place will be announced.";
+ $("eventHeading").textContent=(s.eventTitle||"Ganesh Puja 2026").replace(/^🙏\s*/,"").toUpperCase();$("eventTitle").textContent=s.eventTitle||"🙏 Ganesh Puja 2026";$("eventDescription").textContent=s.eventDescription||"Royal Puja Committee";$("eventDate").textContent=s.eventDate?new Date(s.eventDate+"T00:00:00").toLocaleDateString("en-IN",{weekday:"long",day:"numeric",month:"long",year:"numeric"}):"Event date will be announced.";$("eventPlace").textContent=s.eventPlace?"📍 "+s.eventPlace:"Event place will be announced.";
  const social=[["📸 Instagram",s.instagram],["🧵 Threads",s.threads],["▶️ YouTube",s.youtube],["✉️ Mail",s.email?s.email.startsWith("mailto:")?s.email:"mailto:"+s.email:""]];
  $("socialLinks").innerHTML=social.filter(x=>x[1]).map(x=>`<a href="${esc(x[1])}" target="_blank" rel="noopener">${x[0]}</a>`).join("")||'<span class="muted">Social links will be added by Admin.</span>';
  const pdf=s.previousPdfUrl;const pdfButton=document.querySelector('[data-menu="pdf"]');if(pdfButton)pdfButton.dataset.url=pdf||"";
