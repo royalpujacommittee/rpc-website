@@ -18,13 +18,6 @@
     <div class="brand"><h1>ROYAL PUJA COMMITTEE</h1><p id="eventHeading">GANESH PUJA 2026</p></div>
     <button id="navButton" class="navbtn" type="button">☰ Menu</button>
   </header>
-  <div class="page" style="padding-top:12px;padding-bottom:0">
-    <div class="login-row" id="authButtons" style="margin:0">
-      <button type="button" id="adminLoginBtn">🔐 Admin Login</button>
-      <button type="button" id="deoLoginBtn">📝 DEO Login</button>
-    </div>
-  </div>
-
   <main id="homePage" class="page">
     <section class="section">
       <h2 class="section-title">💰 Finance Overview</h2>
@@ -58,6 +51,10 @@
   </main>
 
   <main id="menuPage" class="page hidden">
+    <div class="login-row" id="authButtons" style="margin:0 0 20px">
+      <button type="button" id="adminLoginBtn">🔐 Admin Login</button>
+      <button type="button" id="deoLoginBtn">📝 DEO Login</button>
+    </div>
     <section class="section">
       <h2 class="section-title">📊 Collection Statistics</h2>
       <div class="grid">
@@ -241,26 +238,62 @@ setInterval(updateCountdown,1000);
 function showLogin(which){loginRole=which;$("loginTitle").textContent=which==="admin"?"Admin Login":"DEO Login";$("loginError").textContent="";$("loginModal").classList.remove("hidden");}
 function renderAuthButtons(){
   const adminBtn=$("adminLoginBtn"),deoBtn=$("deoLoginBtn");
-  adminBtn.textContent=role==="admin"?"🔒 Admin Logout":"🔐 Admin Login";
-  deoBtn.textContent=role==="deo"?"🔒 DEO Logout":"📝 DEO Login";
-  adminBtn.onclick=()=>role==="admin"?signOut(auth):showLogin("admin");
-  deoBtn.onclick=()=>role==="deo"?signOut(auth):showLogin("deo");
+  if(!adminBtn || !deoBtn) return;
+  const activeRole=role;
+  adminBtn.textContent=activeRole==="admin"?"🔒 Admin Logout":"🔐 Admin Login";
+  deoBtn.textContent=activeRole==="deo"?"🔒 DEO Logout":"📝 DEO Login";
+  adminBtn.onclick=async()=>{
+    if(role==="admin"){try{await signOut(auth);}catch(e){alert("Logout failed: "+e.message);}}
+    else showLogin("admin");
+  };
+  deoBtn.onclick=async()=>{
+    if(role==="deo"){try{await signOut(auth);}catch(e){alert("Logout failed: "+e.message);}}
+    else showLogin("deo");
+  };
 }
 renderAuthButtons();
 $("closeLogin").onclick=()=>$("loginModal").classList.add("hidden");
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();$("loginError").textContent="Signing in…";try{const cred=await signInWithEmailAndPassword(auth,$("loginEmail").value.trim(),$("loginPassword").value);const rs=await get(ref(db,"roles/"+cred.user.uid));const actual=cred.user.uid===ADMIN_UID?"admin":(rs.exists()?rs.val().role:null);if(actual!==loginRole){await signOut(auth);throw new Error("This account is not authorized for "+loginRole.toUpperCase()+" login.");}$("loginModal").classList.add("hidden");}catch(err){$("loginError").textContent=err.message;}});
 
 onAuthStateChanged(auth,async user=>{
- currentUser=user;role=null;
- if(!user){$("rolePanel").classList.add("hidden");return;}
- try{const snap=await get(ref(db,"roles/"+user.uid));role=snap.exists()?snap.val().role:null;}catch(e){console.error("Could not read user role:",e);}
- if(user.uid===ADMIN_UID) role="admin";
- // Recognize the designated Admin UID. The Realtime Database rules must still protect write access.
- if(!["admin","deo"].includes(role)){alert("This account has no RPC Admin/DEO role. Contact the website Admin.");await signOut(auth);return;}
- $("rolePanel").classList.remove("hidden");$("roleHeading").textContent=role==="admin"?"🔐 Admin Management":"📝 DEO Data Entry";$("roleMessage").textContent=role==="admin"?"Admin access: manage member list, records, website settings and DEO accounts.":"DEO access: enter member payments and edit saved member payments. Website settings, member list and DEO accounts are Admin-managed.";
+ currentUser=user;
+ role=null;
+ renderAuthButtons();
+ if(!user){
+   $("rolePanel").classList.add("hidden");
+   $("entryFormArea").innerHTML="";
+   $("adminSettingsArea").innerHTML="";
+   return;
+ }
+ let resolvedRole=null;
+ try{
+   const snap=await get(ref(db,"roles/"+user.uid));
+   resolvedRole=snap.exists()?snap.val().role:null;
+ }catch(e){
+   console.error("Could not read user role:",e);
+ }
+ if(user.uid===ADMIN_UID) resolvedRole="admin";
+ if(!["admin","deo"].includes(resolvedRole)){
+   role=null;
+   renderAuthButtons();
+   $("rolePanel").classList.add("hidden");
+   $("adminSettingsArea").innerHTML="";
+   alert("This account has no RPC Admin/DEO role. Contact the website Admin.");
+   await signOut(auth);
+   return;
+ }
+ role=resolvedRole;
+ renderAuthButtons();
+ $("rolePanel").classList.remove("hidden");
+ $("roleHeading").textContent=role==="admin"?"🔐 Admin Management":"📝 DEO Data Entry";
+ $("roleMessage").textContent=role==="admin"
+   ?"Admin access: manage member list, records, website settings and DEO accounts."
+   :"DEO access: enter member payments and edit saved member payments. Website settings, member list and DEO accounts are Admin-managed.";
  renderRoleTools();
 });
 function renderRoleTools(){
+ // Always clear Admin-only controls before rendering a role's tools.
+ $("adminSettingsArea").innerHTML="";
  $("entryFormArea").innerHTML=`<div class="panel"><h3>${role==="admin"?"Add / Manage Records":"DEO Data Entry"}</h3>${role==="deo"?"<p class=\"muted\">Each member can have one payment record. After saving, that member disappears from the unpaid dropdown. You can edit saved member payments below.</p>":""}<div class="field"><label>Record Type</label><select id="entryType"><option value="members">Member Collection</option><option value="wards">Ward Collection</option><option value="expenses">Expenses</option><option value="previousMoney">Previous Years Money Kept By</option><option value="properties">Property Kept By</option></select></div><div id="entryFields" class="form-grid" style="margin-top:10px"></div><div class="action-row"><button class="primary" id="saveEntry" type="button">Save Record</button></div><div id="entryFeedback" class="muted"></div></div><div id="manageExisting"></div>`;
  $("entryType").addEventListener("change",renderEntryFields);renderEntryFields();
  if(role==="admin")renderAdminSettings();
@@ -386,7 +419,7 @@ $("menuPage").addEventListener("click",e=>{
  detail.innerHTML=`<b>${b.querySelector("b").textContent}</b><p>${content[key]}</p>`;
 });
 function subscribe(){
- paths.forEach(path=>onValue(ref(db,path),snap=>{data[path]=snap.val()||{};render();if(role==="admin"&&$("entryType")){renderRoleToolsRefresh();renderAdminMemberList();}else if(role==="deo"&&$("entryType"))renderEntryFields();},err=>console.error("Database read error:",path,err)));
+ paths.forEach(path=>onValue(ref(db,path),snap=>{data[path]=snap.val()||{};render();if(role==="admin"&&$("entryType")){renderRoleToolsRefresh();renderAdminMemberList();if(path==="roles")renderDeoAccounts();}else if(role==="deo"&&$("entryType"))renderEntryFields();},err=>{console.error("Database read error:",path,err);if(path==="roles"&&role==="admin"&&$("roleFeedback"))$("roleFeedback").textContent="Could not load DEO accounts. Check Firebase Database read permission for /roles: "+err.message;}));
 }
 subscribe();render();setPage("home");
 </script>
