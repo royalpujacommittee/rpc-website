@@ -112,15 +112,15 @@
 <div id="loginModal" class="modal-backdrop hidden">
   <div class="modal">
     <h2 id="loginTitle">Admin Login</h2>
-    <p class="muted">Sign in using the Firebase Authentication account created for you.</p>
-    <form id="loginForm"><label class="muted" for="loginEmail">Firebase account email</label><input id="loginEmail" type="email" autocomplete="username" required><label class="muted" for="loginPassword">Password</label><input id="loginPassword" type="password" autocomplete="current-password" required><div class="modal-actions"><button class="secondary" type="button" id="closeLogin">Cancel</button><button class="primary" type="submit">Login</button></div></form>
+    <p class="muted">Sign in with your authorized committee account.</p>
+    <form id="loginForm"><label class="muted" for="loginEmail">Email address</label><input id="loginEmail" type="email" autocomplete="username" required><label class="muted" for="loginPassword">Password</label><input id="loginPassword" type="password" autocomplete="current-password" required><div class="modal-actions"><button class="secondary" type="button" id="closeLogin">Cancel</button><button class="primary" type="submit">Login</button></div></form>
     <p id="loginError" class="muted" role="alert"></p>
   </div>
 </div>
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
-import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
 import { getDatabase, ref, onValue, push, set, update, remove, get } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js";
 import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-storage.js";
 
@@ -134,12 +134,14 @@ const firebaseConfig = {
   appId: "1:449931937112:web:975c9ab181901a4025d12d"
 };
 const app=initializeApp(firebaseConfig), auth=getAuth(app), db=getDatabase(app), storage=getStorage(app);
+// A separate Firebase app creates DEO users without signing the Admin out.
+const deoApp=initializeApp(firebaseConfig,"deoAccountCreator"), deoAuth=getAuth(deoApp);
 // Primary Admin Firebase Authentication UID
 const ADMIN_UID="PkVOVGWffafIKfKCYHZFsvaR22y1";
 const $=id=>document.getElementById(id), money=n=>"₹"+Number(n||0).toLocaleString("en-IN"), esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let currentUser=null, role=null, loginRole="admin", activeSection="members", activeFilter="All", activeRecord="money";
 let data={members:{},wards:{},expenses:{},previousMoney:{},properties:{},settings:{},roles:{},notifications:[]};
-const paths=["members","wards","expenses","previousMoney","properties","settings"];
+const paths=["members","wards","expenses","previousMoney","properties","settings","roles"];
 function values(obj){return Object.entries(obj||{}).map(([id,v])=>({id,...v}));}
 function sum(list){return list.reduce((a,x)=>a+Number(x.amount||0),0);}
 function paid(x){return String(x.status||"").toLowerCase()==="paid";}
@@ -208,32 +210,30 @@ onAuthStateChanged(auth,async user=>{
  if(user.uid===ADMIN_UID) role="admin";
  // Recognize the designated Admin UID. The Realtime Database rules must still protect write access.
  if(!["admin","deo"].includes(role)){alert("This account has no RPC Admin/DEO role. Contact the website Admin.");await signOut(auth);return;}
- $("rolePanel").classList.remove("hidden");$("roleHeading").textContent=role==="admin"?"🔐 Admin Management":"📝 DEO Data Entry";$("roleMessage").textContent=role==="admin"?"Admin access: manage records, website settings and committee information.":"DEO access: add collection, expense, previous-year money and property entries. Existing records and website settings are managed by Admin.";
+ $("rolePanel").classList.remove("hidden");$("roleHeading").textContent=role==="admin"?"🔐 Admin Management":"📝 DEO Data Entry";$("roleMessage").textContent=role==="admin"?"Admin access: manage records, website settings and committee information.":"DEO access: add collection and expense entries. Existing records and settings cannot be changed.";
  renderRoleTools();
 });
 $("logoutBtn").onclick=()=>signOut(auth);
 function renderRoleTools(){
- $("entryFormArea").innerHTML=`<div class="panel"><h3>${role==="admin"?"Add / Manage Records":"Enter Collection or Expense"}</h3><div class="field"><label>Record Type</label><select id="entryType"><option value="members">Member Collection</option><option value="wards">Ward Collection</option><option value="expenses">Expenses</option><option value="previousMoney">Previous Year Money</option><option value="properties">Property</option>${role==="admin"?'<option value="memberList">Add / Manage Members</option>':""}</select></div><div id="entryFields" class="form-grid" style="margin-top:10px"></div><div class="action-row"><button class="primary" id="saveEntry" type="button">Save Record</button></div><div id="entryFeedback" class="muted"></div></div><div id="manageExisting"></div>`;
+ $("entryFormArea").innerHTML=`<div class="panel"><h3>${role==="admin"?"Add / Manage Records":"Enter Collection or Expense"}</h3><div class="field"><label>Record Type</label><select id="entryType"><option value="members">Member Collection</option><option value="wards">Ward Collection</option><option value="expenses">Expenses</option>${role==="admin"?'<option value="previousMoney">Previous Years Money Kept By</option><option value="properties">Property Kept By</option>':""}</select></div><div id="entryFields" class="form-grid" style="margin-top:10px"></div><div class="action-row"><button class="primary" id="saveEntry" type="button">Save Record</button></div><div id="entryFeedback" class="muted"></div></div><div id="manageExisting"></div>`;
  $("entryType").addEventListener("change",renderEntryFields);renderEntryFields();
  if(role==="admin")renderAdminSettings();
 }
 function renderEntryFields(){
- const type=$("entryType").value, members=values(data.members).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
- if(type==="memberList"){$("entryFields").innerHTML='<div class="field"><label>New Member Name</label><input id="f_name" type="text" required></div>';$("saveEntry").onclick=saveEntry;if(role==="admin")renderManageExisting("members");return;}
- let defs=type==="members"?[["name","Member Name","member"],["amount","Amount (₹)","number"],["paymentDate","Payment Date","date"],["paymentMode","Payment Mode","select"],["status","Status","select"]]:
- type==="wards"?[["name","Person Name","text"],["amount","Amount (₹)","number"],["paymentDate","Payment Date","date"],["paymentMode","Payment Mode","select"],["status","Status","select"]]:
+ const type=$("entryType").value, defs=type==="members"||type==="wards"?[["name","Person / Member Name","text"],["amount","Amount (₹)","number"],["paymentDate","Payment Date","date"],["paymentMode","Payment Mode","select"],["status","Status","select"]]:
  type==="expenses"?[["item","Item","text"],["quantity","Quantity","text"],["amount","Price (₹)","number"],["purchaseDate","Purchase Date","date"]]:
- type==="previousMoney"?[["name","Kept by (Member)","member"],["amount","Amount (₹)","number"]]:[["name","Kept by (Person Name)","text"],["propertyName","Property Name","text"],["quantity","Quantity","text"]];
- $("entryFields").innerHTML=defs.map(([id,label,t])=>`<div class="field"><label>${label}</label>${t==="select"?`<select id="f_${id}">${(id==="status"?["Paid","Unpaid"]:["Cash","UPI","Bank Transfer","Other"]).map(x=>`<option>${x}</option>`).join("")}</select>`:t==="member"?`<select id="f_${id}" required><option value="">Select member</option>${members.map(m=>`<option value="${esc(m.name)}">${esc(m.name)}</option>`).join("")}</select>`:`<input id="f_${id}" type="${t}" ${t==="number"?'min="0" step="0.01"':""} ${["name","item","propertyName","quantity"].includes(id)?"required":""}>`}</div>`).join("");
- $("saveEntry").onclick=saveEntry;if(role==="admin")renderManageExisting(type);
+ type==="previousMoney"?[["name","Person Name","text"],["amount","Amount Kept (₹)","number"]]:[["name","Person Name","text"],["propertyName","Property Name","text"],["quantity","Quantity","text"]];
+ $("entryFields").innerHTML=defs.map(([id,label,t])=>`<div class="field"><label>${label}</label>${t==="select"?`<select id="f_${id}">${(id==="status"?["Paid","Unpaid"]:["Cash","UPI","Bank Transfer","Other"]).map(x=>`<option>${x}</option>`).join("")}</select>`:`<input id="f_${id}" type="${t}" ${t==="number"?'min="0" step="0.01"':""} ${id==="name"||id==="item"?"required":""}>`}</div>`).join("");
+ $("saveEntry").onclick=saveEntry;
+ if(role==="admin")renderManageExisting(type);
 }
 async function saveEntry(){
  const type=$("entryType").value, fields=[...$("entryFields").querySelectorAll("input,select")], obj={};
  fields.forEach(f=>{const key=f.id.slice(2);obj[key]=f.type==="number"?Number(f.value||0):f.value.trim();});
- if(type==="memberList"){if(!obj.name){$("entryFeedback").textContent="Enter a member name.";return;}try{await set(push(ref(db,"members")),{name:obj.name,amount:0,status:"Unpaid",createdAt:Date.now(),createdBy:currentUser.uid});$("entryFeedback").textContent="Member added to dropdown list.";renderEntryFields();}catch(e){$("entryFeedback").textContent="Could not add member: "+e.message;}return;}
- if(!obj.name&&!obj.item){$("entryFeedback").textContent="Please enter/select a name or item.";return;}
+ if(!obj.name&&!obj.item){$("entryFeedback").textContent="Please enter a name or item.";return;}
  obj.createdAt=Date.now();obj.createdBy=currentUser.uid;
- try{await set(push(ref(db,type)),obj);$("entryFeedback").textContent="Record saved successfully.";fields.forEach(f=>{if(f.tagName==="INPUT")f.value="";});}catch(e){$("entryFeedback").textContent="Could not save: "+e.message;}
+ try{await set(push(ref(db,type)),obj);$("entryFeedback").textContent="Record saved successfully.";fields.forEach(f=>{if(f.tagName==="INPUT")f.value="";});}
+ catch(e){$("entryFeedback").textContent="Could not save: "+e.message;}
 }
 function renderManageExisting(type){
  const rows=values(data[type]);$("manageExisting").innerHTML=`<div class="panel"><h3>Existing ${esc(type)} Records</h3>${rows.length?rows.map(x=>`<div class="summary-row"><span>${esc(x.name||x.item||"Record")} · ${money(x.amount)}</span><span><button class="small-btn secondary" data-edit="${esc(x.id)}">Edit</button> <button class="small-btn danger" data-delete="${esc(x.id)}">Delete</button></span></div>`).join(""):'<p class="muted">No records yet.</p>'}</div>`;
@@ -257,22 +257,23 @@ function renderAdminSettings(){
  ${settingField("threads","Threads URL",s.threads||"")}
  ${settingField("youtube","YouTube Channel URL",s.youtube||"")}
  ${settingField("email","Committee Email",s.email||"")}
- ${settingField("previousPdfUrl","Previous Record Google Drive Folder URL",s.previousPdfUrl||"")}
- ${settingField("rolesUrl","Roles & Responsibilities Google Docs URL",s.rolesUrl||"")}
- ${settingField("aboutUrl","About RPC Google Docs URL",s.aboutUrl||"")}
+ ${settingField("previousPdfUrl","Previous Record PDF URL",s.previousPdfUrl||"")}
  ${settingField("paymentUrl","Payment URL (optional)",s.paymentUrl||"")}
  </div><div class="action-row"><button id="saveSettings" class="primary">Save Website Settings</button><label class="file-label">Upload RPC Logo<input id="logoUpload" type="file" accept="image/*" hidden></label></div><div id="settingsFeedback" class="muted"></div></div>
- <div class="panel"><h3>👤 DEO Account Roles</h3><p class="muted">Create the user's account in Firebase Authentication first. Then enter that account's UID below and assign the DEO role. Only Admin can change roles. DEO login currently uses Firebase Authentication email/password; User ID-only login requires a secure server-side login service and cannot safely be implemented in this HTML alone.</p><div class="field"><label>Firebase Auth User UID</label><input id="roleUid" placeholder="Paste the user's UID"></div><div class="action-row"><button id="assignDeo" class="primary">Assign DEO Role</button></div><div id="roleFeedback" class="muted"></div></div>`;
+ <div class="panel"><h3>👤 Manage DEO Accounts</h3><p class="muted">Create a DEO login with an email address and password. Admin stays signed in while the account is created.</p><div class="form-grid"><div class="field"><label>DEO Email Address</label><input id="deoNewEmail" type="email" autocomplete="off" placeholder="deo@example.com" required></div><div class="field"><label>Temporary Password (at least 6 characters)</label><input id="deoNewPassword" type="password" autocomplete="new-password" minlength="6" placeholder="Enter password" required></div></div><div class="action-row"><button id="createDeo" class="primary" type="button">Create DEO Account</button></div><div id="roleFeedback" class="muted"></div><div id="deoAccountList"></div></div>`;
  $("saveSettings").onclick=async()=>{const obj={};$("adminSettingsArea").querySelectorAll("[data-setting]").forEach(i=>obj[i.dataset.setting]=i.value.trim());try{await update(ref(db,"settings"),obj);$("settingsFeedback").textContent="Settings saved.";}catch(e){$("settingsFeedback").textContent=e.message;}};
  $("logoUpload").onchange=async e=>{const file=e.target.files[0];if(!file)return;try{const r=storageRef(storage,"rpc/logo-"+Date.now()+"-"+file.name);await uploadBytes(r,file);const url=await getDownloadURL(r);await update(ref(db,"settings"),{logoUrl:url});$("settingsFeedback").textContent="Logo uploaded.";}catch(err){$("settingsFeedback").textContent="Logo upload failed: "+err.message;}};
- $("assignDeo").onclick=async()=>{const uid=$("roleUid").value.trim();if(!uid)return;$("roleFeedback").textContent="Saving…";try{await set(ref(db,"roles/"+uid),{role:"deo"});$("roleFeedback").textContent="DEO role assigned.";}catch(e){$("roleFeedback").textContent=e.message;}};
+ $("createDeo").onclick=async()=>{const email=$("deoNewEmail").value.trim(),password=$("deoNewPassword").value;if(!email||password.length<6){$("roleFeedback").textContent="Enter a valid email and a password of at least 6 characters.";return;}$("createDeo").disabled=true;$("roleFeedback").textContent="Creating account…";let credential;try{credential=await createUserWithEmailAndPassword(deoAuth,email,password);await set(ref(db,"roles/"+credential.user.uid),{role:"deo",email,createdAt:Date.now()});await signOut(deoAuth);$("deoNewPassword").value="";$("roleFeedback").textContent="DEO account created successfully. Share the email and password securely with the DEO.";renderDeoAccounts();}catch(e){if(credential?.user){try{await signOut(deoAuth);}catch{}}$("roleFeedback").textContent="Could not create DEO account: "+e.message;}finally{$("createDeo").disabled=false;}};
+ renderDeoAccounts();
 }
+function renderDeoAccounts(){const list=$("deoAccountList");if(!list)return;const deos=values(data.roles).filter(x=>x.role==="deo");list.innerHTML='<h4>Current DEO Accounts</h4>'+ (deos.length?deos.map(x=>`<div class="summary-row" style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)"><span>${esc(x.email||x.id)}</span><button class="small-btn danger" data-revoke-deo="${esc(x.id)}" type="button">Remove Access</button></div>`).join(""):'<p class="muted">No DEO accounts yet.</p>')+'<p class="muted">Remove Access disables this account on the RPC website by removing its DEO role. To permanently delete the Firebase Authentication user, also delete that user in Firebase Console → Authentication → Users.</p>';list.querySelectorAll('[data-revoke-deo]').forEach(b=>b.onclick=async()=>{if(!confirm("Remove this DEO's access to the RPC website?"))return;try{await remove(ref(db,'roles/'+b.dataset.revokeDeo));renderDeoAccounts();$("roleFeedback").textContent='DEO website access removed.';}catch(e){$("roleFeedback").textContent='Could not remove access: '+e.message;}});}
+
 function settingField(key,label,value,type="text"){return `<div class="field"><label>${label}</label><input data-setting="${key}" type="${type}" value="${esc(value)}"></div>`;}
 function renderRoleToolsRefresh(){if(role==="admin")renderManageExisting($("entryType").value);}
 $("menuPage").addEventListener("click",e=>{
  const b=e.target.closest("[data-menu]");if(!b)return;const key=b.dataset.menu,detail=$("menuDetail");detail.classList.remove("hidden");
  const s=data.settings||{};
- const content={pdf:s.previousPdfUrl?`<a href="${esc(s.previousPdfUrl)}" target="_blank" rel="noopener">Open Previous Record PDF</a>`:"Previous Record PDF will be added by Admin.",payment:s.paymentUrl?`<a href="${esc(s.paymentUrl)}" target="_blank" rel="noopener">Open Payment Link</a>`:"Pay via QR code shared in Whatsapp RPC group",notifications:"Committee notifications will be displayed here.",poll:"Poll details will be displayed here.",roles:s.rolesUrl?`<a href="${esc(s.rolesUrl)}" target="_blank" rel="noopener">Open Roles &amp; Responsibilities Google Doc</a>`:"Roles & Responsibilities document will be added by Admin.",about:s.aboutUrl?`<a href="${esc(s.aboutUrl)}" target="_blank" rel="noopener">Open About RPC Google Doc</a>`:"About RPC document will be added by Admin."};
+ const content={pdf:s.previousPdfUrl?`<a href="${esc(s.previousPdfUrl)}" target="_blank" rel="noopener">Open Previous Record PDF</a>`:"Previous Record PDF will be added by Admin.",payment:s.paymentUrl?`<a href="${esc(s.paymentUrl)}" target="_blank" rel="noopener">Open Payment Link</a>`:"Pay via QR code shared in Whatsapp RPC group",notifications:"Committee notifications will be displayed here.",poll:"Poll details will be displayed here.",roles:"Committee roles and responsibilities will be displayed here.",about:"Royal Puja Committee — Ganesh Puja 2026."};
  detail.innerHTML=`<b>${b.querySelector("b").textContent}</b><p>${content[key]}</p>`;
 });
 function subscribe(){
