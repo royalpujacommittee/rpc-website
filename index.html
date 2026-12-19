@@ -140,8 +140,8 @@ const deoApp=initializeApp(firebaseConfig,"deoAccountCreator"), deoAuth=getAuth(
 const ADMIN_UID="PkVOVGWffafIKfKCYHZFsvaR22y1";
 const $=id=>document.getElementById(id), money=n=>"₹"+Number(n||0).toLocaleString("en-IN"), esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let currentUser=null, role=null, loginRole="admin", activeSection="members", activeFilter="All", activeRecord="money";
-let data={members:{},wards:{},expenses:{},previousMoney:{},properties:{},settings:{},roles:{},notifications:[]};
-const paths=["members","wards","expenses","previousMoney","properties","settings","roles"];
+let data={members:{},memberList:{},wards:{},expenses:{},previousMoney:{},properties:{},settings:{},roles:{},notifications:[]};
+const paths=["members","memberList","wards","expenses","previousMoney","properties","settings","roles"];
 function values(obj){return Object.entries(obj||{}).map(([id,v])=>({id,...v}));}
 function sum(list){return list.reduce((a,x)=>a+Number(x.amount||0),0);}
 function paid(x){return String(x.status||"").toLowerCase()==="paid";}
@@ -210,27 +210,36 @@ onAuthStateChanged(auth,async user=>{
  if(user.uid===ADMIN_UID) role="admin";
  // Recognize the designated Admin UID. The Realtime Database rules must still protect write access.
  if(!["admin","deo"].includes(role)){alert("This account has no RPC Admin/DEO role. Contact the website Admin.");await signOut(auth);return;}
- $("rolePanel").classList.remove("hidden");$("roleHeading").textContent=role==="admin"?"🔐 Admin Management":"📝 DEO Data Entry";$("roleMessage").textContent=role==="admin"?"Admin access: manage records, website settings and committee information.":"DEO access: add collection and expense entries. Existing records and settings cannot be changed.";
+ $("rolePanel").classList.remove("hidden");$("roleHeading").textContent=role==="admin"?"🔐 Admin Management":"📝 DEO Data Entry";$("roleMessage").textContent=role==="admin"?"Admin access: manage member list, records, website settings and DEO accounts.":"DEO access: add records only. Website settings, member list and DEO accounts are Admin-managed.";
  renderRoleTools();
 });
 $("logoutBtn").onclick=()=>signOut(auth);
 function renderRoleTools(){
- $("entryFormArea").innerHTML=`<div class="panel"><h3>${role==="admin"?"Add / Manage Records":"Enter Collection or Expense"}</h3><div class="field"><label>Record Type</label><select id="entryType"><option value="members">Member Collection</option><option value="wards">Ward Collection</option><option value="expenses">Expenses</option>${role==="admin"?'<option value="previousMoney">Previous Years Money Kept By</option><option value="properties">Property Kept By</option>':""}</select></div><div id="entryFields" class="form-grid" style="margin-top:10px"></div><div class="action-row"><button class="primary" id="saveEntry" type="button">Save Record</button></div><div id="entryFeedback" class="muted"></div></div><div id="manageExisting"></div>`;
+ $("entryFormArea").innerHTML=`<div class="panel"><h3>${role==="admin"?"Add / Manage Records":"DEO Data Entry"}</h3><div class="field"><label>Record Type</label><select id="entryType"><option value="members">Member Collection</option><option value="wards">Ward Collection</option><option value="expenses">Expenses</option><option value="previousMoney">Previous Years Money Kept By</option><option value="properties">Property Kept By</option></select></div><div id="entryFields" class="form-grid" style="margin-top:10px"></div><div class="action-row"><button class="primary" id="saveEntry" type="button">Save Record</button></div><div id="entryFeedback" class="muted"></div></div><div id="manageExisting"></div>`;
  $("entryType").addEventListener("change",renderEntryFields);renderEntryFields();
  if(role==="admin")renderAdminSettings();
 }
+function memberOptions(selected=""){
+ const list=values(data.memberList).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+ return '<option value="">Select member</option>'+list.map(x=>`<option value="${esc(x.name)}" ${x.name===selected?"selected":""}>${esc(x.name)}</option>`).join("");
+}
 function renderEntryFields(){
- const type=$("entryType").value, defs=type==="members"||type==="wards"?[["name","Person / Member Name","text"],["amount","Amount (₹)","number"],["paymentDate","Payment Date","date"],["paymentMode","Payment Mode","select"],["status","Status","select"]]:
- type==="expenses"?[["item","Item","text"],["quantity","Quantity","text"],["amount","Price (₹)","number"],["purchaseDate","Purchase Date","date"]]:
- type==="previousMoney"?[["name","Person Name","text"],["amount","Amount Kept (₹)","number"]]:[["name","Person Name","text"],["propertyName","Property Name","text"],["quantity","Quantity","text"]];
- $("entryFields").innerHTML=defs.map(([id,label,t])=>`<div class="field"><label>${label}</label>${t==="select"?`<select id="f_${id}">${(id==="status"?["Paid","Unpaid"]:["Cash","UPI","Bank Transfer","Other"]).map(x=>`<option>${x}</option>`).join("")}</select>`:`<input id="f_${id}" type="${t}" ${t==="number"?'min="0" step="0.01"':""} ${id==="name"||id==="item"?"required":""}>`}</div>`).join("");
+ const type=$("entryType").value;
+ let defs;
+ if(type==="members") defs=[["name","Select Member","member"],["amount","Amount (₹)","number"],["paymentDate","Payment Date","date"],["paymentMode","Payment Mode","select"],["status","Status","select"]];
+ else if(type==="wards") defs=[["name","Person Name","text"],["amount","Amount (₹)","number"],["paymentDate","Payment Date","date"],["paymentMode","Payment Mode","select"],["status","Status","select"]];
+ else if(type==="expenses") defs=[["item","Item","text"],["quantity","Quantity","text"],["amount","Price (₹)","number"],["purchaseDate","Purchase Date","date"]];
+ else if(type==="previousMoney") defs=[["name","Select Member","member"],["amount","Amount Kept (₹)","number"]];
+ else defs=[["name","Person Name","text"],["propertyName","Property Name","text"],["quantity","Quantity","text"]];
+ $("entryFields").innerHTML=defs.map(([id,label,t])=>`<div class="field"><label>${label}</label>${t==="member"?`<select id="f_${id}" required>${memberOptions()}</select>`:t==="select"?`<select id="f_${id}">${(id==="status"?["Paid","Unpaid"]:["Cash","UPI","Bank Transfer","Other"]).map(x=>`<option>${x}</option>`).join("")}</select>`:`<input id="f_${id}" type="${t}" ${t==="number"?'min="0" step="0.01"':""} ${id==="name"||id==="item"?"required":""}>`}</div>`).join("");
  $("saveEntry").onclick=saveEntry;
  if(role==="admin")renderManageExisting(type);
 }
 async function saveEntry(){
  const type=$("entryType").value, fields=[...$("entryFields").querySelectorAll("input,select")], obj={};
  fields.forEach(f=>{const key=f.id.slice(2);obj[key]=f.type==="number"?Number(f.value||0):f.value.trim();});
- if(!obj.name&&!obj.item){$("entryFeedback").textContent="Please enter a name or item.";return;}
+ if((["members","previousMoney","wards","properties"].includes(type)&&!obj.name)||(type==="expenses"&&!obj.item)){ $("entryFeedback").textContent="Please complete the required name or item field.";return; }
+ if((type==="members"||type==="previousMoney")&&!values(data.memberList).some(m=>m.name===obj.name)){ $("entryFeedback").textContent="Please select a member from the Admin-maintained list.";return; }
  obj.createdAt=Date.now();obj.createdBy=currentUser.uid;
  try{await set(push(ref(db,type)),obj);$("entryFeedback").textContent="Record saved successfully.";fields.forEach(f=>{if(f.tagName==="INPUT")f.value="";});}
  catch(e){$("entryFeedback").textContent="Could not save: "+e.message;}
@@ -247,7 +256,7 @@ async function editRecord(type,id){
 }
 function renderAdminSettings(){
  const s=data.settings||{};
- $("adminSettingsArea").innerHTML=`<div class="panel"><h3>⚙️ Website Settings</h3><div class="form-grid">
+ $("adminSettingsArea").innerHTML=`<div class="panel"><h3>👥 Manage Member List</h3><p class="muted">Add committee members here. DEOs select names from this list in Member Collection and Previous Years Money Kept By.</p><div class="form-grid"><div class="field"><label>Member Name</label><input id="newMemberName" type="text" placeholder="Enter member name"></div></div><div class="action-row"><button id="addMemberName" class="primary" type="button">Add Member</button></div><div id="memberListFeedback" class="muted"></div><div id="memberListItems"></div></div><div class="panel"><h3>⚙️ Website Settings</h3><div class="form-grid">
  ${settingField("eventTitle","Event Title",s.eventTitle||"Ganesh Puja 2026")}
  ${settingField("eventDescription","Event Description",s.eventDescription||"Royal Puja Committee")}
  ${settingField("eventDate","Event Date",s.eventDate||"","date")}
@@ -261,10 +270,18 @@ function renderAdminSettings(){
  ${settingField("paymentUrl","Payment URL (optional)",s.paymentUrl||"")}
  </div><div class="action-row"><button id="saveSettings" class="primary">Save Website Settings</button><label class="file-label">Upload RPC Logo<input id="logoUpload" type="file" accept="image/*" hidden></label></div><div id="settingsFeedback" class="muted"></div></div>
  <div class="panel"><h3>👤 Manage DEO Accounts</h3><p class="muted">Create a DEO login with an email address and password. Admin stays signed in while the account is created.</p><div class="form-grid"><div class="field"><label>DEO Email Address</label><input id="deoNewEmail" type="email" autocomplete="off" placeholder="deo@example.com" required></div><div class="field"><label>Temporary Password (at least 6 characters)</label><input id="deoNewPassword" type="password" autocomplete="new-password" minlength="6" placeholder="Enter password" required></div></div><div class="action-row"><button id="createDeo" class="primary" type="button">Create DEO Account</button></div><div id="roleFeedback" class="muted"></div><div id="deoAccountList"></div></div>`;
+ renderAdminMemberList();
+ $("addMemberName").onclick=async()=>{const name=$("newMemberName").value.trim();if(!name){$("memberListFeedback").textContent="Enter a member name.";return;}const exists=values(data.memberList).some(x=>x.name.toLowerCase()===name.toLowerCase());if(exists){$("memberListFeedback").textContent="This member is already in the list.";return;}try{await set(push(ref(db,"memberList")),{name,createdAt:Date.now()});$("newMemberName").value="";$("memberListFeedback").textContent="Member added."; }catch(e){$("memberListFeedback").textContent="Could not add member: "+e.message;}};
  $("saveSettings").onclick=async()=>{const obj={};$("adminSettingsArea").querySelectorAll("[data-setting]").forEach(i=>obj[i.dataset.setting]=i.value.trim());try{await update(ref(db,"settings"),obj);$("settingsFeedback").textContent="Settings saved.";}catch(e){$("settingsFeedback").textContent=e.message;}};
  $("logoUpload").onchange=async e=>{const file=e.target.files[0];if(!file)return;try{const r=storageRef(storage,"rpc/logo-"+Date.now()+"-"+file.name);await uploadBytes(r,file);const url=await getDownloadURL(r);await update(ref(db,"settings"),{logoUrl:url});$("settingsFeedback").textContent="Logo uploaded.";}catch(err){$("settingsFeedback").textContent="Logo upload failed: "+err.message;}};
  $("createDeo").onclick=async()=>{const email=$("deoNewEmail").value.trim(),password=$("deoNewPassword").value;if(!email||password.length<6){$("roleFeedback").textContent="Enter a valid email and a password of at least 6 characters.";return;}$("createDeo").disabled=true;$("roleFeedback").textContent="Creating account…";let credential;try{credential=await createUserWithEmailAndPassword(deoAuth,email,password);await set(ref(db,"roles/"+credential.user.uid),{role:"deo",email,createdAt:Date.now()});await signOut(deoAuth);$("deoNewPassword").value="";$("roleFeedback").textContent="DEO account created successfully. Share the email and password securely with the DEO.";renderDeoAccounts();}catch(e){if(credential?.user){try{await signOut(deoAuth);}catch{}}$("roleFeedback").textContent="Could not create DEO account: "+e.message;}finally{$("createDeo").disabled=false;}};
  renderDeoAccounts();
+}
+function renderAdminMemberList(){
+ const list=$("memberListItems");if(!list)return;
+ const members=values(data.memberList).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+ list.innerHTML=members.length?'<h4>Added Members</h4>'+members.map(x=>`<div class="summary-row" style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)"><span>${esc(x.name)}</span><button class="small-btn danger" data-remove-member="${esc(x.id)}" type="button">Remove</button></div>`).join(""):'<p class="muted">No members added yet.</p>';
+ list.querySelectorAll("[data-remove-member]").forEach(b=>b.onclick=async()=>{if(!confirm("Remove this name from the member dropdown? Existing records will remain."))return;try{await remove(ref(db,"memberList/"+b.dataset.removeMember));renderAdminMemberList();}catch(e){$("memberListFeedback").textContent="Could not remove member: "+e.message;}});
 }
 function renderDeoAccounts(){const list=$("deoAccountList");if(!list)return;const deos=values(data.roles).filter(x=>x.role==="deo");list.innerHTML='<h4>Current DEO Accounts</h4>'+ (deos.length?deos.map(x=>`<div class="summary-row" style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)"><span>${esc(x.email||x.id)}</span><button class="small-btn danger" data-revoke-deo="${esc(x.id)}" type="button">Remove Access</button></div>`).join(""):'<p class="muted">No DEO accounts yet.</p>')+'<p class="muted">Remove Access disables this account on the RPC website by removing its DEO role. To permanently delete the Firebase Authentication user, also delete that user in Firebase Console → Authentication → Users.</p>';list.querySelectorAll('[data-revoke-deo]').forEach(b=>b.onclick=async()=>{if(!confirm("Remove this DEO's access to the RPC website?"))return;try{await remove(ref(db,'roles/'+b.dataset.revokeDeo));renderDeoAccounts();$("roleFeedback").textContent='DEO website access removed.';}catch(e){$("roleFeedback").textContent='Could not remove access: '+e.message;}});}
 
@@ -277,7 +294,7 @@ $("menuPage").addEventListener("click",e=>{
  detail.innerHTML=`<b>${b.querySelector("b").textContent}</b><p>${content[key]}</p>`;
 });
 function subscribe(){
- paths.forEach(path=>onValue(ref(db,path),snap=>{data[path]=snap.val()||{};render();if(role==="admin"&&$("entryType"))renderRoleToolsRefresh();},err=>console.error("Database read error:",path,err)));
+ paths.forEach(path=>onValue(ref(db,path),snap=>{data[path]=snap.val()||{};render();if(role==="admin"&&$("entryType")){renderRoleToolsRefresh();renderAdminMemberList();}else if(role==="deo"&&$("entryType"))renderEntryFields();},err=>console.error("Database read error:",path,err)));
 }
 subscribe();render();setPage("home");
 </script>
