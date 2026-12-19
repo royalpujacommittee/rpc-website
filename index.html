@@ -141,8 +141,8 @@ const deoApp=initializeApp(firebaseConfig,"deoAccountCreator"), deoAuth=getAuth(
 const ADMIN_UID="PkVOVGWffafIKfKCYHZFsvaR22y1";
 const $=id=>document.getElementById(id), money=n=>"₹"+Number(n||0).toLocaleString("en-IN"), esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let currentUser=null, role=null, loginRole="admin", activeSection="members", activeFilter="All", activeRecord="money";
-let data={members:{},memberList:{},wards:{},expenses:{},previousMoney:{},properties:{},settings:{},roles:{},notifications:[]};
-const paths=["members","memberList","wards","expenses","previousMoney","properties","settings","roles"];
+let data={members:{},memberList:{},wards:{},expenses:{},previousMoney:{},properties:{},settings:{},roles:{},polls:{},notifications:{}};
+const paths=["members","memberList","wards","expenses","previousMoney","properties","settings","roles","polls","notifications"];
 function values(obj){return Object.entries(obj||{}).map(([id,v])=>({id,...v}));}
 function sum(list){return list.reduce((a,x)=>a+Number(x.amount||0),0);}
 function paid(x){return String(x.status||"").toLowerCase()==="paid";}
@@ -379,6 +379,8 @@ function renderAdminSettings(){
  ${settingField("youtube","YouTube Channel URL",s.youtube||"")}
  ${settingField("email","Committee Email",s.email||"")}
  ${settingField("previousPdfUrl","Previous Record PDF URL",s.previousPdfUrl||"")}
+ ${settingField("rolesUrl","Roles & Responsibility URL",s.rolesUrl||"")}
+ ${settingField("aboutUrl","About RPC URL",s.aboutUrl||"")}
  ${settingField("paymentUrl","Payment URL (optional)",s.paymentUrl||"")}
  </div><div class="action-row"><button id="saveSettings" class="primary">Save Website Settings</button></div><div id="settingsFeedback" class="muted"></div></div>
  <div class="panel"><h3>📅 Event Details &amp; Countdown Settings</h3><p class="muted">Set the event name, date and place here. The heading and footer year update automatically from the Event Date.</p><div class="form-grid">
@@ -387,12 +389,19 @@ function renderAdminSettings(){
  ${eventSettingField("eventDate","Event Date",s.eventDate||"","date")}
  ${eventSettingField("eventPlace","Event Place",s.eventPlace||"")}
  </div><div class="action-row"><button id="saveEventSettings" class="primary" type="button">Save Event Details</button></div><div id="eventSettingsFeedback" class="muted"></div></div>
+ <div class="panel"><h3>📊 Create / Manage Poll</h3><p class="muted">Publish one active poll for visitors to vote on.</p><div class="form-grid"><div class="field"><label>Poll Question</label><input id="adminPollQuestion" placeholder="Enter poll question"></div><div class="field"><label>Options (one per line)</label><textarea id="adminPollOptions" rows="4" placeholder="Option 1&#10;Option 2&#10;Option 3"></textarea></div></div><div class="action-row"><button id="publishPoll" class="primary" type="button">Publish Poll</button><button id="closePoll" class="secondary" type="button">Close Current Poll</button></div><div id="pollAdminFeedback" class="muted"></div></div>
+ <div class="panel"><h3>🔔 Publish Notification</h3><div class="field"><label>Notification Message</label><textarea id="adminNotificationText" rows="3" placeholder="Write an announcement for visitors"></textarea></div><div class="action-row"><button id="publishNotification" class="primary" type="button">Publish Notification</button></div><div id="notificationAdminFeedback" class="muted"></div><div id="adminNotificationList"></div></div>
  <div class="panel"><h3>👤 Manage DEO Accounts</h3><p class="muted">Create a DEO login with an email address and password. Admin stays signed in. You can remove a DEO’s website access without knowing their password, then create a replacement DEO using a new email address.</p><div class="form-grid"><div class="field"><label>DEO Email Address</label><input id="deoNewEmail" type="email" autocomplete="off" placeholder="deo@example.com" required></div><div class="field"><label>Temporary Password (minimum 6 characters)</label><input id="deoNewPassword" type="password" autocomplete="new-password" minlength="6" placeholder="Enter password" required></div></div><div class="action-row"><button id="createDeo" class="primary" type="button">Create DEO Account</button></div><div id="roleFeedback" class="muted"></div><div id="deoAccountList"></div></div>`;
  renderAdminMemberList();
  renderDeoAccounts();
+ refreshDeoAccounts();
  $("addMemberName").onclick=async()=>{const name=$("newMemberName").value.trim();if(!name){$("memberListFeedback").textContent="Enter a member name.";return;}const exists=values(data.memberList).some(x=>x.name.toLowerCase()===name.toLowerCase());if(exists){$("memberListFeedback").textContent="This member is already in the list.";return;}try{await set(push(ref(db,"memberList")),{name,createdAt:Date.now()});$("newMemberName").value="";$("memberListFeedback").textContent="Member added."; renderAdminMemberList(); }catch(e){$("memberListFeedback").textContent="Could not add member: "+e.message+". Check that you are logged in as Admin and that Firebase Rules allow Admin writes to /memberList."; }};
  $("saveSettings").onclick=async()=>{const obj={};$("adminSettingsArea").querySelectorAll("[data-setting]").forEach(i=>obj[i.dataset.setting]=i.value.trim());try{await update(ref(db,"settings"),obj);$("settingsFeedback").textContent="Website settings saved.";}catch(e){$("settingsFeedback").textContent=e.message;}};
  $("saveEventSettings").onclick=async()=>{const obj={};$("adminSettingsArea").querySelectorAll("[data-event-setting]").forEach(i=>obj[i.dataset.eventSetting]=i.value.trim());if(!obj.eventDate){$("eventSettingsFeedback").textContent="Please select the event date; its year is used in the heading and footer.";return;}try{await update(ref(db,"settings"),obj);$("eventSettingsFeedback").textContent="Event details and countdown saved.";}catch(e){$("eventSettingsFeedback").textContent="Could not save event details: "+e.message;}};
+ $("publishPoll").onclick=async()=>{const question=$("adminPollQuestion").value.trim(),options=$("adminPollOptions").value.split("\\n").map(x=>x.trim()).filter(Boolean);if(!question||options.length<2){$("pollAdminFeedback").textContent="Enter a question and at least two options (one per line).";return;}try{await set(ref(db,"polls/current"),{question,options,active:true,createdAt:Date.now(),createdBy:currentUser?.uid||""});$("pollAdminFeedback").textContent="Poll published.";}catch(e){$("pollAdminFeedback").textContent="Could not publish poll: "+e.message;}};
+ $("closePoll").onclick=async()=>{try{await update(ref(db,"polls/current"),{active:false});$("pollAdminFeedback").textContent="Poll closed.";}catch(e){$("pollAdminFeedback").textContent="Could not close poll: "+e.message;}};
+ $("publishNotification").onclick=async()=>{const message=$("adminNotificationText").value.trim();if(!message){$("notificationAdminFeedback").textContent="Enter a notification message.";return;}try{await set(push(ref(db,"notifications")),{message,createdAt:Date.now(),createdBy:currentUser?.uid||""});$("adminNotificationText").value="";$("notificationAdminFeedback").textContent="Notification published.";}catch(e){$("notificationAdminFeedback").textContent="Could not publish notification: "+e.message;}};
+ renderAdminNotificationList();
  $("createDeo").onclick=async()=>{const email=$("deoNewEmail").value.trim().toLowerCase(),password=$("deoNewPassword").value;if(!email||password.length<6){$("roleFeedback").textContent="Enter a valid email and a password of at least 6 characters.";return;}$("createDeo").disabled=true;$("roleFeedback").textContent="Creating account…";let credential;try{credential=await createUserWithEmailAndPassword(deoAuth,email,password);await set(ref(db,"roles/"+credential.user.uid),{role:"deo",email,createdAt:Date.now()});await signOut(deoAuth);$("deoNewPassword").value="";$("roleFeedback").textContent="DEO account created successfully. Share the email and password securely with the DEO.";renderDeoAccounts();}catch(e){if(credential?.user){try{await signOut(deoAuth);}catch{}}$("roleFeedback").textContent="Could not create DEO account: "+e.message;}finally{$("createDeo").disabled=false;}};
  renderDeoAccounts();
 }
@@ -404,34 +413,63 @@ function renderAdminMemberList(){
 }
 function renderDeoAccounts(){
  const list=$("deoAccountList");if(!list)return;
- const deos=values(data.roles).filter(x=>x.role==="deo");
- list.innerHTML='<h4>Current DEO Accounts</h4>'+
- (deos.length?deos.map(x=>`<div class="panel" style="margin:8px 0;padding:10px"><div style="font-weight:600;overflow-wrap:anywhere">${esc(x.email||"Email not saved")}</div><div class="muted">UID: ${esc(x.id)}</div><div class="action-row"><button class="small-btn secondary" data-reset-deo="${esc(x.email||"")}" type="button" ${x.email?"":"disabled"}>Send Password Reset</button><button class="small-btn danger" data-revoke-deo="${esc(x.id)}" type="button">Remove DEO Access</button></div></div>`).join(""):'<p class="muted">No DEO accounts found in /roles. Create a DEO account above; older accounts need an email saved in their role record to display it here.</p>')+
- '<p class="muted">Removing DEO Access immediately removes that account’s DEO role on this website; no DEO password is needed. You can then create a replacement DEO above using a different email address. This action does not delete the old Firebase Authentication account, so its email address cannot be reused unless that account is separately deleted in Firebase Console → Authentication → Users.</p>';
- list.querySelectorAll('[data-reset-deo]').forEach(b=>b.onclick=async()=>{
-   const email=b.dataset.resetDeo;if(!email)return;
-   if(!confirm("Send a password-reset email to "+email+"?"))return;
-   try{await sendPasswordResetEmail(auth,email);$("roleFeedback").textContent="Password-reset email sent to "+email+"."; }
-   catch(e){$("roleFeedback").textContent="Could not send reset email: "+e.message;}
- });
- list.querySelectorAll('[data-revoke-deo]').forEach(b=>b.onclick=async()=>{
-   if(!confirm("Remove this DEO's website access? The DEO will no longer have DEO permissions on this website. No password is required. The Firebase Authentication account itself will remain, and its email cannot be reused until that account is separately deleted."))return;
-   try{await remove(ref(db,'roles/'+b.dataset.revokeDeo));$("roleFeedback").textContent='DEO access removed. You can now create a replacement DEO using a different email address.';renderDeoAccounts();}
-   catch(e){$("roleFeedback").textContent='Could not remove access: '+e.message;}
- });
+ const deos=Object.entries(data.roles||{}).map(([uid,v])=>({uid,...(v&&typeof v==="object"?v:{})}))
+  .filter(x=>String(x.role||"").trim().toLowerCase()==="deo");
+ list.innerHTML='<h4>Current DEO Accounts ('+deos.length+')</h4>'+
+ (deos.length?deos.map(x=>`<div class="panel" style="margin:8px 0;padding:10px"><div style="font-weight:600;overflow-wrap:anywhere">${esc(x.email||"Email not saved for this role record")}</div><div class="muted">UID: ${esc(x.uid)}</div><div class="action-row"><button class="small-btn secondary" data-reset-deo="${esc(x.email||"")}" type="button" ${x.email?"":"disabled"}>Send Password Reset</button><button class="small-btn danger" data-revoke-deo="${esc(x.uid)}" type="button">Remove DEO Access</button></div></div>`).join(""):'<p class="muted">No DEO role records are readable at /roles. If accounts exist in Firebase Authentication but not here, each needs a /roles/{UID} record with role "deo", and Admin must have read permission for /roles in Realtime Database Rules.</p>')+
+ '<p class="muted">This list shows DEO website role records, not every Firebase Authentication user.</p>';
+ list.querySelectorAll("[data-reset-deo]").forEach(b=>b.onclick=async()=>{const email=b.dataset.resetDeo;if(!email)return;if(!confirm("Send a password-reset email to "+email+"?"))return;try{await sendPasswordResetEmail(auth,email);$("roleFeedback").textContent="Password-reset email sent to "+email+".";}catch(e){$("roleFeedback").textContent="Could not send reset email: "+e.message;}});
+ list.querySelectorAll("[data-revoke-deo]").forEach(b=>b.onclick=async()=>{if(!confirm("Remove this DEO's website access? The Firebase Authentication account itself will remain."))return;try{await remove(ref(db,"roles/"+b.dataset.revokeDeo));$("roleFeedback").textContent="DEO website access removed.";renderDeoAccounts();}catch(e){$("roleFeedback").textContent="Could not remove access: "+e.message;}});
 }
-
+async function refreshDeoAccounts(){
+ try{const snap=await get(ref(db,"roles"));data.roles=snap.val()||{};renderDeoAccounts();}
+ catch(e){if($("roleFeedback"))$("roleFeedback").textContent="Could not read /roles. Check Firebase Realtime Database Rules for Admin read access: "+e.message;}
+}
+function renderAdminNotificationList(){
+ const el=$("adminNotificationList");if(!el)return;
+ const rows=Object.entries(data.notifications||{}).map(([id,v])=>({id,...(v||{})})).sort((a,b)=>Number(b.createdAt||0)-Number(a.createdAt||0));
+ el.innerHTML=rows.length?'<h4>Published Notifications</h4>'+rows.map(x=>`<div class="panel" style="margin:7px 0;padding:10px">${esc(x.message||"")}<div class="action-row"><button class="small-btn danger" type="button" data-delete-notification="${esc(x.id)}">Delete</button></div></div>`).join(""):'<p class="muted">No notifications published.</p>';
+ el.querySelectorAll("[data-delete-notification]").forEach(b=>b.onclick=async()=>{if(!confirm("Delete this notification?"))return;try{await remove(ref(db,"notifications/"+b.dataset.deleteNotification));}catch(e){$("notificationAdminFeedback").textContent="Could not delete notification: "+e.message;}});
+}
+function renderMenuContent(){
+ const detail=$("menuDetail");if(!detail||detail.classList.contains("hidden"))return;
+ const key=detail.dataset.activeMenu;if(!key)return;const s=data.settings||{};
+ if(key==="notifications"){
+  const rows=Object.values(data.notifications||{}).sort((a,b)=>Number(b.createdAt||0)-Number(a.createdAt||0));
+  detail.innerHTML='<b>Notifications</b>'+(rows.length?rows.map(x=>`<div class="notice">${esc(x.message||"")}</div>`).join(""):'<p>No notifications yet.</p>');
+ }else if(key==="poll"){
+  const poll=data.polls?.current;
+  detail.innerHTML='<b>Poll</b>'+(poll?.active?`<p>${esc(poll.question||"")}</p><div class="poll-options">${(poll.options||[]).map((o,i)=>`<button class="secondary" type="button" data-vote-option="${i}">${esc(o)}</button>`).join("")}</div><p class="muted">Choose one option to submit your vote.</p><div id="pollVoteFeedback" class="muted"></div>`:'<p>No active poll at this time.</p>');
+  detail.querySelectorAll("[data-vote-option]").forEach(b=>b.onclick=async()=>{const i=Number(b.dataset.voteOption);try{await set(push(ref(db,"pollVotes")), {optionIndex:i,option:(poll.options||[])[i],createdAt:Date.now(),uid:currentUser?.uid||"visitor"});$("pollVoteFeedback").textContent="Thank you. Your vote has been submitted.";}catch(e){$("pollVoteFeedback").textContent="Could not submit vote: "+e.message;}});
+ }else if(key==="roles"||key==="about"){
+  const url=key==="roles"?s.rolesUrl:s.aboutUrl;
+  detail.innerHTML=`<b>${key==="roles"?"Roles & Responsibility":"About RPC"}</b>`+(url?`<p><a href="${esc(url)}" target="_blank" rel="noopener">Open ${key==="roles"?"Roles & Responsibility":"About RPC"}</a></p>`:'<p>Admin has not added a URL yet.</p>');
+ }else if(key==="pdf"){
+  detail.innerHTML='<b>Previous Record PDF</b>'+(s.previousPdfUrl?`<p><a href="${esc(s.previousPdfUrl)}" target="_blank" rel="noopener">Open Previous Record PDF</a></p>`:'<p>Previous Record PDF will be added by Admin.</p>');
+ }else if(key==="payment"){
+  detail.innerHTML='<b>Payment Link</b>'+(s.paymentUrl?`<p><a href="${esc(s.paymentUrl)}" target="_blank" rel="noopener">Open Payment Link</a></p>`:'<p>Pay via QR code shared in Whatsapp RPC group.</p>');
+ }
+}
 function settingField(key,label,value,type="text"){return `<div class="field"><label>${label}</label><input data-setting="${key}" type="${type}" value="${esc(value)}"></div>`;}
 function eventSettingField(key,label,value,type="text"){return `<div class="field"><label>${label}</label><input data-event-setting="${key}" type="${type}" value="${esc(value)}"></div>`;}
 function renderRoleToolsRefresh(){if(role==="admin")renderManageExisting($("entryType").value);}
 $("menuPage").addEventListener("click",e=>{
- const b=e.target.closest("[data-menu]");if(!b)return;const key=b.dataset.menu,detail=$("menuDetail");detail.classList.remove("hidden");
- const s=data.settings||{};
- const content={pdf:s.previousPdfUrl?`<a href="${esc(s.previousPdfUrl)}" target="_blank" rel="noopener">Open Previous Record PDF</a>`:"Previous Record PDF will be added by Admin.",payment:s.paymentUrl?`<a href="${esc(s.paymentUrl)}" target="_blank" rel="noopener">Open Payment Link</a>`:"Pay via QR code shared in Whatsapp RPC group",notifications:"Committee notifications will be displayed here.",poll:"Poll details will be displayed here.",roles:"Committee roles and responsibilities will be displayed here.",about:"Royal Puja Committee — Ganesh Puja 2026."};
- detail.innerHTML=`<b>${b.querySelector("b").textContent}</b><p>${content[key]}</p>`;
+ const b=e.target.closest("[data-menu]");if(!b)return;
+ const detail=$("menuDetail");detail.classList.remove("hidden");detail.dataset.activeMenu=b.dataset.menu;renderMenuContent();
 });
 function subscribe(){
- paths.forEach(path=>onValue(ref(db,path),snap=>{data[path]=snap.val()||{};render();if(role==="admin"&&$("entryType")){renderRoleToolsRefresh();renderAdminMemberList();if(path==="roles")renderDeoAccounts();}else if(role==="deo"&&$("entryType"))renderEntryFields();},err=>{console.error("Database read error:",path,err);if(path==="roles"&&role==="admin"&&$("roleFeedback"))$("roleFeedback").textContent="DEO accounts could not be loaded. Check Firebase Database read permission for /roles: "+err.message;}));
+ paths.forEach(path=>onValue(ref(db,path),snap=>{
+  data[path]=snap.val()||{};render();
+  if(role==="admin"&&$("entryType")){
+   renderRoleToolsRefresh();renderAdminMemberList();
+   if(path==="roles")renderDeoAccounts();
+   if(path==="notifications")renderAdminNotificationList();
+  }else if(role==="deo"&&$("entryType"))renderEntryFields();
+  if(path==="notifications"||path==="polls"||path==="settings")renderMenuContent();
+ },err=>{
+  console.error("Database read error:",path,err);
+  if(path==="roles"&&role==="admin"&&$("roleFeedback"))$("roleFeedback").textContent="DEO accounts cannot be displayed because /roles could not be read. Check Firebase Database Rules: "+err.message;
+ }));
 }
 subscribe();render();setPage("home");
 </script>
